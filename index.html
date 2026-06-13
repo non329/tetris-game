@@ -72,6 +72,15 @@
     font-weight: 700;
     color: #e94560;
   }
+  .panel-box .val.highlight {
+    color: #f5a623;
+    animation: pop 0.4s ease;
+  }
+  @keyframes pop {
+    0% { transform: scale(1); }
+    50% { transform: scale(1.3); }
+    100% { transform: scale(1); }
+  }
   canvas#next {
     display: block;
     background: #111;
@@ -110,6 +119,10 @@
     <div class="val" id="lines">0</div>
   </div>
   <div class="panel-box">
+    <h3>ハイスコア</h3>
+    <div class="val" id="best">0</div>
+  </div>
+  <div class="panel-box">
     <h3>ネクスト</h3>
     <canvas id="next" width="100" height="80"></canvas>
   </div>
@@ -142,7 +155,24 @@ const ctx = board.getContext('2d');
 const nextCanvas = document.getElementById('next');
 const nctx = nextCanvas.getContext('2d');
 
-let grid, piece, px, py, nextPiece, score, level, lines, dropInterval, running, paused, raf;
+let grid, piece, px, py, nextPiece, score, level, lines, dropInterval, running, paused, raf, best;
+
+function loadBest() {
+  best = parseInt(localStorage.getItem('tetris_best') || '0');
+  document.getElementById('best').textContent = best;
+}
+
+function updateBest() {
+  if (score > best) {
+    best = score;
+    localStorage.setItem('tetris_best', best);
+    const el = document.getElementById('best');
+    el.textContent = best;
+    el.classList.remove('highlight');
+    void el.offsetWidth;
+    el.classList.add('highlight');
+  }
+}
 
 function newGrid() {
   return Array.from({length: ROWS}, () => new Array(COLS).fill(0));
@@ -294,6 +324,7 @@ function drawNext() {
 function gameOver() {
   running = false;
   cancelAnimationFrame(raf);
+  updateBest();
   const ov = document.getElementById('overlay');
   ov.querySelector('h2').textContent = 'ゲームオーバー';
   ov.querySelector('p').textContent = `スコア: ${score}`;
@@ -316,6 +347,7 @@ function startGame() {
   raf = requestAnimationFrame(loop);
 }
 
+loadBest();
 document.getElementById('start-btn').addEventListener('click', startGame);
 
 document.addEventListener('keydown', e => {
