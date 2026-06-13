@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>テトリス</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #1a1a2e;
+    color: #eee;
+    font-family: 'Segoe UI', sans-serif;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    gap: 24px;
+  }
+  #board-wrap {
+    position: relative;
+  }
+  canvas#board {
+    display: block;
+    border: 2px solid #444;
+    background: #111;
+  }
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0,0,0,0.75);
+    gap: 16px;
+  }
+  #overlay h2 { font-size: 2rem; letter-spacing: 2px; }
+  #overlay p { color: #aaa; font-size: 0.95rem; }
+  #overlay button {
+    margin-top: 8px;
+    padding: 10px 32px;
+    background: #e94560;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    font-size: 1rem;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  #overlay button:hover { background: #c73652; }
+  #panel {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    min-width: 120px;
+  }
+  .panel-box {
+    background: #16213e;
+    border: 1px solid #2d4263;
+    border-radius: 8px;
+    padding: 12px 16px;
+  }
+  .panel-box h3 {
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: #888;
+    margin-bottom: 6px;
+  }
+  .panel-box .val {
+    font-size: 1.6rem;
+    font-weight: 700;
+    color: #e94560;
+  }
+  canvas#next {
+    display: block;
+    background: #111;
+    border-radius: 4px;
+  }
+  #keys {
+    font-size: 0.78rem;
+    color: #666;
+    line-height: 1.9;
+  }
+  #keys span { color: #aaa; }
+</style>
+</head>
+<body>
+
+<div id="board-wrap">
+  <canvas id="board" width="300" height="600"></canvas>
+  <div id="overlay">
+    <h2>テトリス</h2>
+    <p>← → で移動　↑ で回転　↓ で加速</p>
+    <button id="start-btn">スタート</button>
+  </div>
+</div>
+
+<div id="panel">
+  <div class="panel-box">
+    <h3>スコア</h3>
+    <div class="val" id="score">0</div>
+  </div>
+  <div class="panel-box">
+    <h3>レベル</h3>
+    <div class="val" id="level">1</div>
+  </div>
+  <div class="panel-box">
+    <h3>ライン</h3>
+    <div class="val" id="lines">0</div>
+  </div>
+  <div class="panel-box">
+    <h3>ネクスト</h3>
+    <canvas id="next" width="100" height="80"></canvas>
+  </div>
+  <div class="panel-box" id="keys">
+    <span>←→</span> 移動<br>
+    <span>↑</span> 回転<br>
+    <span>↓</span> 加速<br>
+    <span>Space</span> 即落下<br>
+    <span>P</span> 一時停止
+  </div>
+</div>
+
+<script>
+const COLS = 10, ROWS = 20, SZ = 30;
+const COLORS = ['','#e94560','#0f9fd8','#f5a623','#7ed321','#9013fe','#50e3c2','#ff6b6b'];
+
+const PIECES = [
+  null,
+  [[1,1,1,1]],
+  [[2,2],[2,2]],
+  [[0,3,0],[3,3,3]],
+  [[4,0],[4,0],[4,4]],
+  [[0,5],[0,5],[5,5]],
+  [[6,6,0],[0,6,6]],
+  [[0,7,7],[7,7,0]],
+];
+
+const board = document.getElementById('board');
+const ctx = board.getContext('2d');
+const nextCanvas = document.getElementById('next');
+const nctx = nextCanvas.getContext('2d');
+
+let grid, piece, px, py, nextPiece, score, level, lines, dropInterval, running, paused, raf;
+
+function newGrid() {
+  return Array.from({length: ROWS}, () => new Array(COLS).fill(0));
+}
+
+function randomPiece() {
+  const id = Math.floor(Math.random() * (PIECES.length - 1)) + 1;
+  return { id, shape: PIECES[id].map(r => [...r]) };
+}
+
+function rotate(shape) {
+  const rows = shape.length, cols = shape[0].length;
+  const out = Array.from({length: cols}, () => new Array(rows).fill(0));
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++)
+      out[c][rows - 1 - r] = shape[r][c];
+  return out;
+}
+
+function valid(shape, ox, oy) {
+  for (let r = 0; r < shape.length; r++)
+    for (let c = 0; c < shape[r].length; c++)
+      if (shape[r][c]) {
+        const x = ox + c, y = oy + r;
+        if (x < 0 || x >= COLS || y >= ROWS) return false;
+        if (y >= 0 && grid[y][x]) return false;
+      }
+  return true;
+}
+
+function merge() {
+  for (let r = 0; r < piece.shape.length; r++)
+    for (let c = 0; c < piece.shape[r].length; c++)
+      if (piece.shape[r][c] && py + r >= 0)
+        grid[py + r][px + c] = piece.id;
+}
+
+function clearLines() {
+  let cleared = 0;
+  for (let r = ROWS - 1; r >= 0; r--) {
+    if (grid[r].every(v => v)) {
+      grid.splice(r, 1);
+      grid.unshift(new Array(COLS).fill(0));
+      cleared++;
+      r++;
+    }
+  }
+  if (cleared) {
+    const pts = [0, 100, 300, 500, 800][cleared] * level;
+    score += pts;
+    lines += cleared;
+    level = Math.floor(lines / 10) + 1;
+    dropInterval = Math.max(100, 1000 - (level - 1) * 100);
+    document.getElementById('score').textContent = score;
+    document.getElementById('level').textContent = level;
+    document.getElementById('lines').textContent = lines;
+  }
+}
+
+function spawnPiece() {
+  piece = nextPiece;
+  nextPiece = randomPiece();
+  px = Math.floor((COLS - piece.shape[0].length) / 2);
+  py = -piece.shape.length + 1;
+  if (!valid(piece.shape, px, py)) {
+    gameOver();
+  }
+  drawNext();
+}
+
+function drop() {
+  if (!running || paused) return;
+  if (valid(piece.shape, px, py + 1)) {
+    py++;
+  } else {
+    merge();
+    clearLines();
+    spawnPiece();
+  }
+}
+
+let lastTime = 0, accum = 0;
+function loop(ts) {
+  if (!running) return;
+  const dt = ts - lastTime;
+  lastTime = ts;
+  if (!paused) {
+    accum += dt;
+    if (accum >= dropInterval) {
+      drop();
+      accum = 0;
+    }
+  }
+  draw();
+  raf = requestAnimationFrame(loop);
+}
+
+function drawCell(c, x, y, alpha = 1) {
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = COLORS[c];
+  ctx.fillRect(x * SZ + 1, y * SZ + 1, SZ - 2, SZ - 2);
+  ctx.globalAlpha = 1;
+}
+
+function ghostY() {
+  let gy = py;
+  while (valid(piece.shape, px, gy + 1)) gy++;
+  return gy;
+}
+
+function draw() {
+  ctx.clearRect(0, 0, board.width, board.height);
+
+  ctx.strokeStyle = '#1e1e1e';
+  ctx.lineWidth = 0.5;
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    ctx.strokeRect(c * SZ, r * SZ, SZ, SZ);
+  }
+
+  for (let r = 0; r < ROWS; r++)
+    for (let c = 0; c < COLS; c++)
+      if (grid[r][c]) drawCell(grid[r][c], c, r);
+
+  const gy = ghostY();
+  for (let r = 0; r < piece.shape.length; r++)
+    for (let c = 0; c < piece.shape[r].length; c++)
+      if (piece.shape[r][c])
+        drawCell(piece.id, px + c, gy + r, 0.25);
+
+  for (let r = 0; r < piece.shape.length; r++)
+    for (let c = 0; c < piece.shape[r].length; c++)
+      if (piece.shape[r][c])
+        drawCell(piece.id, px + c, py + r);
+}
+
+function drawNext() {
+  nctx.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
+  const s = nextPiece.shape;
+  const offX = Math.floor((nextCanvas.width / SZ - s[0].length) / 2);
+  const offY = Math.floor((nextCanvas.height / SZ - s.length) / 2);
+  for (let r = 0; r < s.length; r++)
+    for (let c = 0; c < s[r].length; c++)
+      if (s[r][c]) {
+        nctx.fillStyle = COLORS[s[r][c]];
+        nctx.fillRect((offX + c) * SZ + 1, (offY + r) * SZ + 1, SZ - 2, SZ - 2);
+      }
+}
+
+function gameOver() {
+  running = false;
+  cancelAnimationFrame(raf);
+  const ov = document.getElementById('overlay');
+  ov.querySelector('h2').textContent = 'ゲームオーバー';
+  ov.querySelector('p').textContent = `スコア: ${score}`;
+  ov.querySelector('button').textContent = 'もう一度';
+  ov.style.display = 'flex';
+}
+
+function startGame() {
+  grid = newGrid();
+  score = 0; level = 1; lines = 0;
+  dropInterval = 1000; running = true; paused = false; accum = 0;
+  document.getElementById('score').textContent = '0';
+  document.getElementById('level').textContent = '1';
+  document.getElementById('lines').textContent = '0';
+  nextPiece = randomPiece();
+  spawnPiece();
+  document.getElementById('overlay').style.display = 'none';
+  lastTime = performance.now();
+  cancelAnimationFrame(raf);
+  raf = requestAnimationFrame(loop);
+}
+
+document.getElementById('start-btn').addEventListener('click', startGame);
+
+document.addEventListener('keydown', e => {
+  if (!running) return;
+  if (e.key === 'p' || e.key === 'P') { paused = !paused; return; }
+  if (paused) return;
+  switch(e.key) {
+    case 'ArrowLeft':
+      if (valid(piece.shape, px - 1, py)) px--;
+      break;
+    case 'ArrowRight':
+      if (valid(piece.shape, px + 1, py)) px++;
+      break;
+    case 'ArrowDown':
+      if (valid(piece.shape, px, py + 1)) { py++; accum = 0; }
+      break;
+    case 'ArrowUp': {
+      const r = rotate(piece.shape);
+      if (valid(r, px, py)) piece.shape = r;
+      else if (valid(r, px - 1, py)) { piece.shape = r; px--; }
+      else if (valid(r, px + 1, py)) { piece.shape = r; px++; }
+      break;
+    }
+    case ' ':
+      e.preventDefault();
+      py = ghostY();
+      merge();
+      clearLines();
+      spawnPiece();
+      accum = 0;
+      break;
+  }
+  draw();
+});
+</script>
+</body>
+</html>
